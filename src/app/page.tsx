@@ -8,11 +8,16 @@ interface Theme {
   quote: string;
   impact: 'High' | 'Medium' | 'Low';
   feature: string;
+  userSegment: string;
+  frequencyEstimate: string;
+  marketOpportunity: string;
+  monetizationAngle: string;
 }
 
 interface PrioritizedTheme {
   title: string;
   impact: 'High' | 'Medium' | 'Low';
+  opportunityScore: number;
 }
 
 interface AnalysisResponse {
@@ -206,11 +211,18 @@ export default function Home() {
             )}
             {/* Prioritized Themes */}
             <div className="bg-white text-gray-900 rounded-lg shadow p-6">
-              <h2 className="text-xl font-semibold mb-4">Prioritized Themes</h2>
-              <ol className="list-decimal list-inside space-y-2">
+              <h2 className="text-xl font-semibold mb-4">Product Opportunities (Ranked)</h2>
+              <ol className="list-decimal list-inside space-y-3">
                 {prioritizedThemes.map((theme, index) => (
                   <li key={index} className="text-gray-700">
-                    {theme.title} <span className={`font-medium ${getImpactColor(theme.impact)}`}>({theme.impact})</span>
+                    <span className="font-medium">{theme.title}</span>
+                    {' '}
+                    <span className={`font-medium ${getImpactColor(theme.impact)}`}>({theme.impact})</span>
+                    {theme.opportunityScore != null && (
+                      <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                        Score: {theme.opportunityScore}/10
+                      </span>
+                    )}
                   </li>
                 ))}
               </ol>
@@ -220,22 +232,49 @@ export default function Home() {
             <div className="space-y-6">
               {themes.map((theme, index) => (
                 <div key={index} className="bg-white rounded-lg shadow p-6">
-                  <h3 className="text-lg text-gray-900 font-semibold mb-3">{theme.title}</h3>
-                  <div className="space-y-3">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-lg text-gray-900 font-semibold">{theme.title}</h3>
+                    <span className={`font-medium text-sm ${getImpactColor(theme.impact)}`}>
+                      {theme.impact} Impact
+                    </span>
+                  </div>
+                  <div className="space-y-4">
                     <p className="text-gray-700">{theme.summary}</p>
                     <blockquote className="border-l-4 border-gray-200 pl-4 italic text-gray-600">
-                      {theme.quote}
+                      &ldquo;{theme.quote}&rdquo;
                     </blockquote>
-                    <p className={`font-medium ${getImpactColor(theme.impact)}`}>
-                      Impact: {theme.impact}
-                    </p>
-                    <p className="font-medium text-gray-900 mb-2">
-                      Potential Feature: {theme.feature}
-                    </p>
-                    {/* <div className="mt-4">
-                      <h4 className="font-medium text-gray-900 mb-2">Potential Feature:</h4>
-                      <p className="text-gray-700">{theme.feature}</p>
-                    </div> */}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                      {theme.userSegment && (
+                        <div className="bg-gray-50 rounded p-3">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Target Users</p>
+                          <p className="text-sm text-gray-800">{theme.userSegment}</p>
+                        </div>
+                      )}
+                      {theme.frequencyEstimate && (
+                        <div className="bg-gray-50 rounded p-3">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Frequency</p>
+                          <p className="text-sm text-gray-800">{theme.frequencyEstimate}</p>
+                        </div>
+                      )}
+                      {theme.marketOpportunity && (
+                        <div className="bg-gray-50 rounded p-3">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Market Opportunity</p>
+                          <p className="text-sm text-gray-800">{theme.marketOpportunity}</p>
+                        </div>
+                      )}
+                      {theme.monetizationAngle && (
+                        <div className="bg-gray-50 rounded p-3">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Monetization</p>
+                          <p className="text-sm text-gray-800">{theme.monetizationAngle}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-blue-50 rounded p-3 mt-2">
+                      <p className="text-xs font-semibold text-blue-600 uppercase tracking-wide mb-1">Product Opportunity</p>
+                      <p className="text-sm text-gray-900 font-medium">{theme.feature}</p>
+                    </div>
                   </div>
                 </div>
               ))}

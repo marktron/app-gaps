@@ -37,11 +37,16 @@ interface Theme {
   quote: string;
   impact: 'High' | 'Medium' | 'Low';
   feature: string;
+  userSegment: string;
+  frequencyEstimate: string;
+  marketOpportunity: string;
+  monetizationAngle: string;
 }
 
 interface PrioritizedTheme {
   title: string;
   impact: 'High' | 'Medium' | 'Low';
+  opportunityScore: number;
 }
 
 interface RSSResponse {
@@ -119,7 +124,7 @@ async function fetchReviewsPage(appId: string, page: number): Promise<Review[]> 
   }
 }
 
-async function analyzeReviewsWithGPT(reviews: string[]): Promise<{ themes: Theme[], prioritizedThemes: PrioritizedTheme[] }> {
+async function analyzeReviewsWithGPT(reviews: string[], ratingContext: string): Promise<{ themes: Theme[], prioritizedThemes: PrioritizedTheme[] }> {
   try {
     if (!process.env.OPENAI_API_KEY) {
       throw new ValidationError('OpenAI API key is not configured');
@@ -134,55 +139,66 @@ async function analyzeReviewsWithGPT(reviews: string[]): Promise<{ themes: Theme
     const totalReviewTokens = processedReviews.reduce((sum, review) => sum + estimateTokens(review), 0);
 
     // Check if we're within the total token limit
-    if (totalReviewTokens > MAX_TOTAL_TOKENS) {
-      console.warn(`⚠️ Total tokens (${totalReviewTokens}) exceeds limit (${MAX_TOTAL_TOKENS}), truncating reviews`);
+    let currentTokenCount = totalReviewTokens;
+    if (currentTokenCount > MAX_TOTAL_TOKENS) {
+      console.warn(`⚠️ Total tokens (${currentTokenCount}) exceeds limit (${MAX_TOTAL_TOKENS}), truncating reviews`);
       // Keep reducing reviews until we're under the limit
-      while (totalReviewTokens > MAX_TOTAL_TOKENS && processedReviews.length > 0) {
-        processedReviews.pop();
+      while (currentTokenCount > MAX_TOTAL_TOKENS && processedReviews.length > 0) {
+        const removed = processedReviews.pop();
+        if (removed) {
+          currentTokenCount -= estimateTokens(removed);
+        }
       }
     }
 
-    const prompt = `I want to explore unmet needs and potential business opportunities based on competitors in the App Store. Analyze these App Store reviews and provide insights in the following JSON format. When doing the analysis, put an emphasis on topics that suggest potential for a new entrant in the market, and less of an emphasis on minor issues like customer service or minor UI complaints. Return ONLY the JSON object, with no additional text or explanations:
+    const prompt = `You are analyzing App Store reviews to identify concrete product opportunities for a new market entrant. Focus on recurring frustrations and unmet needs that represent real business opportunities — not minor UI bugs or customer service complaints.
+
+${ratingContext}
+
+Analyze these reviews and return a JSON object in EXACTLY this format:
 
 {
-
   "themes": [
     {
-      "title": "string",
-      "summary": "string",
-      "quote": "string",
+      "title": "Short descriptive title of the unmet need",
+      "summary": "2-3 sentence description of the problem users face and why current solutions fall short",
+      "quote": "Verbatim quote from a review that best illustrates this pain point",
       "impact": "High|Medium|Low",
-      "feature": "string"
+      "feature": "Specific product feature or standalone product that could address this need",
+      "userSegment": "Who specifically is affected (e.g. 'power users who rely on offline access', 'small business owners managing teams')",
+      "frequencyEstimate": "How commonly this theme appears across reviews (e.g. 'Mentioned in ~20% of negative reviews', 'Recurring theme in 1-2 star reviews')",
+      "marketOpportunity": "Why this represents a viable business opportunity — consider willingness to pay, market size, and competitive gap",
+      "monetizationAngle": "How a new product addressing this need could make money (e.g. 'Premium subscription for advanced features', 'Freemium with team/enterprise tier')"
     }
   ],
   "prioritizedThemes": [
     {
       "title": "string",
-      "impact": "High|Medium|Low"
+      "impact": "High|Medium|Low",
+      "opportunityScore": 1-10
     }
   ]
 }
 
 Requirements:
-- Return 3-5 themes
-- Each theme must have all fields filled
-- Impact must be exactly "High", "Medium", or "Low"
-- Prioritized themes should be ordered by impact (High first)
-- The review quote should be a verbatim quote from the reviews, do not make up anything
-- Return ONLY the JSON object, with no additional text or explanations
-- Ensure the response is valid JSON that can be parsed
+- Return 5-7 themes, ordered from most to least impactful
+- Focus on themes that suggest real PRODUCT OPPORTUNITIES, not minor complaints
+- Prioritize themes where: (a) many users mention the issue, (b) users express strong frustration or willingness to switch, (c) the gap suggests a standalone product or significant feature opportunity
+- Deprioritize: one-off complaints, customer support issues, pricing gripes without feature context, cosmetic UI preferences
+- "quote" must be a VERBATIM quote from the reviews — do not fabricate or paraphrase
+- "opportunityScore" is 1-10 where 10 = massive market gap with clear demand, 1 = nice-to-have
+- Prioritized themes must be sorted by opportunityScore descending
+- Return ONLY valid JSON, no markdown fences or extra text
 
 Reviews:
 ${processedReviews.join('\n\n')}`;
-
-    const estimatedTokens = estimateTokens(prompt);
 
     const completion = await openai.chat.completions.create({
       model: process.env.OPENAI_MODEL || "gpt-4o-mini",
       messages: [
         {
           role: "system",
-          content: "You are an expert product strategist and startup advisor with experience launching consumer-facing mobile apps. You must respond with a valid JSON object in the exact format specified, with no additional text or explanations. The response must be parseable JSON."
+          content: "You are a senior product strategist and venture analyst specializing in mobile app markets. You identify gaps in existing products that represent real business opportunities. You think like a founder evaluating whether to build a competing product: you care about frequency of the pain point, willingness to pay, market size, and defensibility. You must respond with a valid JSON object in the exact format specified, with no additional text or explanations."
         },
         {
           role: "user",
@@ -190,7 +206,7 @@ ${processedReviews.join('\n\n')}`;
         }
       ],
       temperature: 0.7,
-      max_tokens: 1000
+      max_tokens: 3000
     });
 
     const response = completion.choices[0]?.message?.content || '';
@@ -298,8 +314,24 @@ export async function POST(request: Request) {
       }
     }
 
-    // Extract just the content text from the reviews
-    const reviewContents = allReviews
+    // Compute rating distribution for context
+    const ratingDistribution: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const review of allReviews) {
+      const rating = parseInt(review['im:rating']?.label || '0', 10);
+      if (rating >= 1 && rating <= 5) {
+        ratingDistribution[rating]++;
+      }
+    }
+
+    // Extract review content, sorting so low-rating reviews come first
+    // (they contain the strongest product gap signals)
+    const sortedReviews = [...allReviews].sort((a, b) => {
+      const ratingA = parseInt(a['im:rating']?.label || '5', 10);
+      const ratingB = parseInt(b['im:rating']?.label || '5', 10);
+      return ratingA - ratingB;
+    });
+
+    const reviewContents = sortedReviews
       .map(review => {
         const rating = review['im:rating']?.label || '0';
         const title = review.title?.label || '';
@@ -308,8 +340,15 @@ export async function POST(request: Request) {
       })
       .filter((content): content is string => typeof content === 'string' && content.length > 0);
 
+    // Build rating context string for the prompt
+    const totalReviews = allReviews.length;
+    const ratingContext = `Rating distribution across ${totalReviews} fetched reviews:\n` +
+      Object.entries(ratingDistribution)
+        .map(([stars, count]) => `  ${stars}-star: ${count} reviews (${totalReviews > 0 ? Math.round(count / totalReviews * 100) : 0}%)`)
+        .join('\n');
+
     // Analyze reviews with GPT
-    const analysis = await analyzeReviewsWithGPT(reviewContents);
+    const analysis = await analyzeReviewsWithGPT(reviewContents, ratingContext);
 
     // Return appInfo in the response
     return NextResponse.json({ ...analysis, appInfo });
